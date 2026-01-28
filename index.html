@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>全員搖搖樂 (連線版) - Shaking Race Online</title>
+    
+    <!-- 1. Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. QRCode.js for Host -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <!-- 3. Google Fonts -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Noto+Sans+TC:wght@500;700;900&display=swap');
+
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #050505;
+            color: white;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* --- Visual Effects --- */
+        .led-grid {
+            background-image: 
+                linear-gradient(rgba(20, 20, 20, 0.8) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(20, 20, 20, 0.8) 1px, transparent 1px);
+            background-size: 20px 20px;
+            box-shadow: inset 0 0 100px rgba(0,0,0,0.9);
+        }
+        .neon-text { text-shadow: 0 0 10px rgba(255, 255, 255, 0.8), 0 0 20px currentColor; }
+        .car-container { transition: left 0.5s linear; will-change: left; z-index: 10; }
+        
+        .flame { opacity: 0; transition: opacity 0.1s; }
+        .speeding .flame { opacity: 1; animation: flicker 0.1s infinite alternate; }
+        @keyframes flicker { 0% { transform: scale(1); opacity: 0.8; } 100% { transform: scale(1.2); opacity: 1; } }
+
+        .shake-screen { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both infinite; }
+        @keyframes shake { 10%, 90% { transform: translate3d(-1px, 0, 0); } 20%, 80% { transform: translate3d(2px, 0, 0); } 30%, 50%, 70% { transform: translate3d(-4px, 0, 0); } 40%, 60% { transform: translate3d(4px, 0, 0); } }
+
+        .speed-lines {
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: repeating-linear-gradient(90deg, transparent, transparent 50px, rgba(255, 255, 255, 0.05) 50px, rgba(255, 255, 255, 0.05) 100px);
+            opacity: 0; pointer-events: none; transition: opacity 0.3s; z-index: 0;
+        }
+        .speeding-bg .speed-lines { opacity: 1; animation: passLines 0.5s linear infinite; }
+        @keyframes passLines { from { background-position: 0 0; } to { background-position: -200px 0; } }
+
+        /* --- UI Elements --- */
+        .team-input {
+            background: transparent; border: none; border-bottom: 2px solid #555;
+            color: white; text-align: center; width: 100%; font-weight: bold;
+        }
+        .team-input:focus { outline: none; border-color: #fbbf24; }
+        .custom-scroll::-webkit-scrollbar { width: 8px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
+
+        /* Mode Selection Card */
+        .mode-card {
+            background: rgba(30, 30, 30, 0.8);
+            border: 1px solid #444;
+            transition: all 0.3s;
+        }
+        .mode-card:hover {
+            border-color: #fbbf24;
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        
+        /* Loading Spinner */
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #eab308;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="h-screen w-screen bg-black">
+
+    <!-- 1. LANDING PAGE (Select Mode) -->
+    <div id="landing-page" class="absolute inset-0 z-[100] flex flex-col items-center justify-center bg-black bg-opacity-95 p-4">
+        <h1 class="text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 via-red-500 to-pink-500 mb-8 neon-text" style="font-family: 'Black Ops One', cursive;">
+            全員搖搖樂
+        </h1>
+        <p class="text-gray-400 mb-12 text-lg tracking-widest">ONLINE MULTIPLAYER EDITION</p>
+        
+        <!-- Loading Indicator (Default Visible) -->
+        <div id="landing-loading" class="flex flex-col items-center">
+            <div class="loader mb-4"></div>
+            <p class="text-yellow-500 animate-pulse">正在連線至雲端伺服器...</p>
+        </div>
+
+        <!-- Buttons (Hidden until Auth complete) -->
+        <div id="landing-buttons" class="hidden grid grid-cols-1 md:grid-cols-2 gap-8 w-full max-w-4xl opacity-0 transition-opacity duration-500">
+            <!-- Host Button -->
+            <button onclick="selectMode('host')" class="mode-card p-8 rounded-2xl flex flex-col items-center group text-left">
+                <div class="text-6xl mb-4 group-hover:scale-110 transition">🖥️</div>
+                <h2 class="text-3xl font-bold text-white mb-2">我是主機 (大螢幕)</h2>
+                <p class="text-gray-400 text-center">建立房間、顯示賽況、生成 QR Code。<br>請在大螢幕或投影機上開啟此選項。</p>
+            </button>
+
+            <!-- Player Button -->
+            <button onclick="selectMode('player')" class="mode-card p-8 rounded-2xl flex flex-col items-center group text-left">
+                <div class="text-6xl mb-4 group-hover:scale-110 transition">📱</div>
+                <h2 class="text-3xl font-bold text-white mb-2">我是玩家 (手機)</h2>
+                <p class="text-gray-400 text-center">掃描加入房間、選擇隊伍、瘋狂點擊。<br>請在手機上開啟此選項。</p>
+            </button>
+        </div>
+    </div>
+
+    <!-- 2. HOST INTERFACE -->
+    <div id="host-ui" class="hidden absolute inset-0 flex flex-col">
+        <!-- Setup / Lobby -->
+        <div id="host-lobby" class="absolute inset-0 z-50 bg-gray-900 flex flex-col items-center p-6">
+            <div class="w-full max-w-6xl flex flex-col md:flex-row gap-8 h-full">
+                <!-- Left: Room Info & QR -->
+                <div class="w-full md:w-1/3 bg-black p-6 rounded-2xl border border-gray-700 flex flex-col items-center justify-center text-center">
+                    <h3 class="text-gray-400 mb-2">ROOM CODE</h3>
+                    <div id="room-code-display" class="text-7xl font-mono font-bold text-yellow-400 tracking-widest mb-6 border-b-2 border-yellow-400 pb-2">----</div>
+                    
+                    <div class="bg-white p-2 rounded-lg mb-2">
+                        <div id="qrcode"></div>
+                    </div>
+                    
+                    <!-- NEW: Copy Link Button & Warning -->
+                    <div class="w-full space-y-3">
+                         <div class="text-xs text-red-400 bg-red-900/30 p-2 rounded border border-red-800">
+                            ⚠️ 預覽版連結為私有網址<br>手機可能無法掃描連線<br>請複製連結並開新視窗測試
+                        </div>
+                        <button onclick="copyGameLink()" class="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold flex items-center justify-center gap-2 transition">
+                            📋 複製遊戲連結 (開新分頁測試)
+                        </button>
+                    </div>
+
+                    <p class="text-sm text-gray-500 mt-4">掃描加入或輸入網址遊玩</p>
+                </div>
+
+                <!-- Right: Team Setup -->
+                <div class="w-full md:w-2/3 flex flex-col">
+                    <h2 class="text-3xl font-bold text-white mb-6">隊伍設定 & 狀態</h2>
+                    <div id="host-team-grid" class="grid grid-cols-2 gap-4 overflow-y-auto custom-scroll flex-1 pr-2">
+                        <!-- Host Team Cards Generated Here -->
+                    </div>
+                    <div class="mt-6 pt-6 border-t border-gray-700">
+                        <button onclick="hostStartGame()" class="w-full py-6 bg-gradient-to-r from-green-600 to-emerald-600 text-white text-4xl font-black rounded-xl hover:scale-[1.02] transition shadow-lg flex items-center justify-center gap-4">
+                            🚀 開始比賽 / START RACE
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Race Screen (The Visualization) -->
+        <div id="race-view" class="hidden relative w-full h-full flex flex-col led-grid overflow-hidden">
+             <!-- Top Bar -->
+             <div class="flex justify-between items-center px-6 py-4 bg-gray-900/90 border-b border-gray-700 z-20">
+                <div class="text-yellow-500 font-mono text-2xl animate-pulse flex items-center gap-3">
+                    <span class="w-4 h-4 bg-red-500 rounded-full"></span> LIVE
+                </div>
+                <div class="text-center">
+                    <h2 class="text-3xl font-bold tracking-[0.2em] text-white">🏆 COMPANY GRAND PRIX 🏆</h2>
+                </div>
+                <div class="text-cyan-500 font-mono text-3xl font-bold" id="host-timer">00:00</div>
+            </div>
+
+            <!-- Track -->
+            <div id="host-track-container" class="flex-1 flex flex-col justify-evenly py-4 relative z-10 px-8 w-full max-w-[95%] mx-auto">
+                <!-- Finish Line -->
+                <div class="absolute right-12 top-0 bottom-0 w-6 bg-repeat-y opacity-40 z-0" 
+                     style="background-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgdmlld0JveD0iMCAwIDIwIDIwIiBmaWxsPSJub25lIj48cmVjdCB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IndoaXRlIi8+PHJlY3QgeD0iMTAiIHk9IjEwIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IndoaXRlIi8+PC9zdmc+');">
+                </div>
+                <!-- Lanes generated by JS -->
+            </div>
+
+            <!-- Result Overlay -->
+            <div id="host-result-screen" class="hidden absolute inset-0 z-[60] flex flex-col items-center justify-center bg-black/90 backdrop-blur-lg">
+                <h1 class="text-6xl font-bold text-white mb-8">🏁 WINNER 🏁</h1>
+                <div id="host-winner-icon" class="text-[150px] mb-4 animate-bounce">🏎️</div>
+                <div id="host-winner-name" class="text-6xl font-bold text-yellow-400 neon-text mb-12">Team Name</div>
+                <button onclick="hostResetGame()" class="px-12 py-4 bg-white text-black text-2xl font-bold rounded-full hover:bg-gray-200">
+                    回到大廳 / RESET
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. PLAYER INTERFACE -->
+    <div id="player-ui" class="hidden absolute inset-0 flex flex-col bg-gray-900">
+        <!-- Join Screen -->
+        <div id="player-join" class="absolute inset-0 z-50 flex flex-col items-center justify-center p-6 bg-black">
+            <h2 class="text-2xl font-bold mb-6 text-gray-300">加入房間</h2>
+            <input type="text" id="room-input" placeholder="輸入4位數代碼" maxlength="4" class="text-center text-4xl bg-gray-800 border-2 border-gray-600 rounded-lg p-4 w-64 text-white tracking-widest uppercase mb-6 focus:border-yellow-500 outline-none">
+            <button onclick="playerJoinRoom()" class="w-64 py-4 bg-blue-600 rounded-lg text-xl font-bold shadow-lg active:scale-95 transition">
+                進入遊戲
+            </button>
+            <p id="join-error" class="text-red-500 mt-4 hidden">找不到房間或連線錯誤</p>
+        </div>
+
+        <!-- Team Select -->
+        <div id="player-team-select" class="hidden absolute inset-0 z-40 bg-gray-900 flex flex-col">
+            <div class="p-4 text-center border-b border-gray-800">
+                <h3 class="text-xl font-bold text-white">選擇您的戰隊</h3>
+                <p class="text-xs text-gray-500">等待主持人開始...</p>
+            </div>
+            <div id="player-team-grid" class="flex-1 overflow-y-auto p-4 grid grid-cols-2 gap-3 content-start">
+                <!-- Teams generated JS -->
+            </div>
+        </div>
+
+        <!-- Game Controller -->
+        <div id="player-controller" class="hidden absolute inset-0 z-30 flex flex-col bg-gray-900">
+            <div class="h-16 flex items-center justify-between px-4 bg-gray-800 border-b border-gray-700">
+                <div class="font-bold text-gray-400">YOU ARE:</div>
+                <div id="my-team-name" class="font-bold text-xl text-yellow-400">---</div>
+            </div>
+            
+            <div id="click-area" class="flex-1 relative overflow-hidden touch-none select-none active:bg-gray-800 transition-colors">
+                 <!-- Visual Feedback Circles generated by JS on click -->
+                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                     <span class="text-6xl font-black text-gray-700 opacity-20 italic">TAP!</span>
+                     <span class="text-sm text-gray-500 mt-2">狂點螢幕加速</span>
+                 </div>
+            </div>
+
+            <!-- Wait Overlay -->
+            <div id="player-wait-overlay" class="absolute inset-0 z-50 bg-black/80 flex items-center justify-center backdrop-blur-sm">
+                <div class="text-2xl font-bold animate-pulse text-yellow-500">等待開始...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- FIREBASE & LOGIC -->
+    <script type="module">
+        // ------------------------------------------------------------------
+        // FIREBASE SETUP
+        // ------------------------------------------------------------------
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, updateDoc, onSnapshot, increment, getDoc, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        // Collections (RULE 1 Compliant)
+        const ROOMS_COL = collection(db, 'artifacts', appId, 'public', 'data', 'shaking_race_rooms');
+        const SCORES_COL = collection(db, 'artifacts', appId, 'public', 'data', 'shaking_race_scores');
+
+        // Global State
+        let currentUser = null;
+        let currentRoomId = null;
+        let myTeamId = null;
+        let isHost = false;
+        
+        // Game Config
+        const TEAMS_DEFAULT = [
+            { id: 't1', name: '紅隊', icon: '🏎️', color: 'text-red-500', bg: 'from-red-600 to-red-500' },
+            { id: 't2', name: '藍隊', icon: '🚙', color: 'text-blue-500', bg: 'from-blue-600 to-blue-500' },
+            { id: 't3', name: '黃隊', icon: '🚕', color: 'text-yellow-400', bg: 'from-yellow-500 to-orange-400' },
+            { id: 't4', name: '紫隊', icon: '🚓', color: 'text-purple-500', bg: 'from-purple-600 to-purple-500' },
+            { id: 't5', name: '綠隊', icon: '🚑', color: 'text-green-500', bg: 'from-green-600 to-green-500' },
+            { id: 't6', name: '青隊', icon: '🚚', color: 'text-cyan-400', bg: 'from-cyan-600 to-cyan-500' },
+            { id: 't7', name: '橘隊', icon: '🚜', color: 'text-orange-500', bg: 'from-orange-600 to-orange-500' },
+            { id: 't8', name: '粉隊', icon: '🚒', color: 'text-pink-500', bg: 'from-pink-600 to-pink-500' }
+        ];
+
+        // ------------------------------------------------------------------
+        // AUTH INIT
+        // ------------------------------------------------------------------
+        async function initAuth() {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                currentUser = auth.currentUser;
+                
+                // Auth success - Reveal UI
+                document.getElementById('landing-loading').classList.add('hidden');
+                const buttons = document.getElementById('landing-buttons');
+                buttons.classList.remove('hidden');
+                setTimeout(() => buttons.classList.remove('opacity-0'), 50);
+
+                // Check URL params for auto-join only AFTER auth
+                const urlParams = new URLSearchParams(window.location.search);
+                const joinCode = urlParams.get('join');
+                if(joinCode) {
+                    selectMode('player');
+                    document.getElementById('room-input').value = joinCode;
+                }
+            } catch (e) {
+                console.error("Auth Failed:", e);
+                document.getElementById('landing-loading').innerHTML = 
+                    `<p class="text-red-500">連線失敗，請重新整理頁面。</p>`;
+            }
+        }
+        
+        initAuth();
+
+        // ------------------------------------------------------------------
+        // NAVIGATION & UTILS
+        // ------------------------------------------------------------------
+        window.selectMode = (mode) => {
+            if (!currentUser) {
+                alert("尚未連線至伺服器，請稍候");
+                return;
+            }
+            document.getElementById('landing-page').classList.add('hidden');
+            if (mode === 'host') {
+                isHost = true;
+                document.getElementById('host-ui').classList.remove('hidden');
+                initHost();
+            } else {
+                isHost = false;
+                document.getElementById('player-ui').classList.remove('hidden');
+            }
+        };
+
+        window.copyGameLink = () => {
+             const joinUrl = `${window.location.href.split('?')[0]}?join=${currentRoomId}`;
+             const tempInput = document.createElement("input");
+             tempInput.value = joinUrl;
+             document.body.appendChild(tempInput);
+             tempInput.select();
+             document.execCommand("copy");
+             document.body.removeChild(tempInput);
+             alert("已複製連結！請開啟新的「無痕視窗」貼上網址以模擬玩家。");
+        };
+
+        // ------------------------------------------------------------------
+        // HOST LOGIC
+        // ------------------------------------------------------------------
+        let hostUnsubscribe = null;
+        let scoreUnsubscribes = [];
+        let hostTeamsData = {}; 
+        let raceInterval = null;
+        let raceTime = 0;
+        
+        async function initHost() {
+            if(!auth.currentUser) return;
+
+            // 1. Generate Room ID
+            currentRoomId = Math.floor(1000 + Math.random() * 9000).toString();
+            document.getElementById('room-code-display').innerText = currentRoomId;
+
+            // 2. Generate QR Code
+            const joinUrl = `${window.location.href.split('?')[0]}?join=${currentRoomId}`;
+            // Clear previous if any
+            document.getElementById("qrcode").innerHTML = "";
+            
+            try {
+                new QRCode(document.getElementById("qrcode"), {
+                    text: joinUrl,
+                    width: 128,
+                    height: 128,
+                    colorDark : "#000000",
+                    colorLight : "#ffffff",
+                    correctLevel : QRCode.CorrectLevel.L // Low error correction to handle longer URLs better
+                });
+            } catch(e) {
+                console.log("QR Gen Error", e);
+                document.getElementById("qrcode").innerText = "QR Code 無法顯示";
+            }
+
+            try {
+                // 3. Create Room Doc
+                await setDoc(doc(ROOMS_COL, currentRoomId), {
+                    status: 'waiting',
+                    createdAt: Date.now(),
+                    winner: null
+                });
+
+                // 4. Initialize Scores Docs (Batch)
+                const batch = writeBatch(db);
+                TEAMS_DEFAULT.forEach(t => {
+                    const docRef = doc(SCORES_COL, `${currentRoomId}_${t.id}`);
+                    batch.set(docRef, { score: 0, name: t.name, color: t.color });
+                    hostTeamsData[t.id] = { ...t, score: 0, currentDisplayPos: 0 };
+                });
+                await batch.commit();
+
+                // 5. Render UI
+                renderHostLobby();
+                renderHostTrack();
+
+                // 7. Listen to Scores
+                TEAMS_DEFAULT.forEach(t => {
+                    const unsub = onSnapshot(doc(SCORES_COL, `${currentRoomId}_${t.id}`), (snap) => {
+                        if (snap.exists()) {
+                            const data = snap.data();
+                            hostTeamsData[t.id].score = data.score || 0;
+                            if(data.name) hostTeamsData[t.id].name = data.name; 
+                            updateHostLobbyCard(t.id);
+                        }
+                    });
+                    scoreUnsubscribes.push(unsub);
+                });
+            } catch (e) {
+                console.error("Host setup failed:", e);
+                alert("無法建立房間，請確認網路連線。");
+            }
+        }
+
+        function renderHostLobby() {
+            const grid = document.getElementById('host-team-grid');
+            grid.innerHTML = '';
+            TEAMS_DEFAULT.forEach(t => {
+                const div = document.createElement('div');
+                div.className = "bg-gray-800 p-4 rounded-lg flex items-center justify-between border border-gray-700";
+                div.innerHTML = `
+                    <div class="flex items-center gap-4">
+                        <span class="text-4xl">${t.icon}</span>
+                        <div>
+                            <input type="text" value="${t.name}" class="bg-transparent text-white font-bold text-xl w-32 focus:outline-none border-b border-transparent focus:border-white" onchange="hostUpdateName('${t.id}', this.value)">
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-xs text-gray-400">當前能量</div>
+                        <div class="text-2xl font-mono text-cyan-400" id="lobby-score-${t.id}">0</div>
+                    </div>
+                `;
+                grid.appendChild(div);
+            });
+        }
+
+        window.hostUpdateName = async (teamId, newName) => {
+            hostTeamsData[teamId].name = newName;
+            await updateDoc(doc(SCORES_COL, `${currentRoomId}_${teamId}`), { name: newName });
+        };
+
+        function updateHostLobbyCard(teamId) {
+            const el = document.getElementById(`lobby-score-${teamId}`);
+            if(el) el.innerText = hostTeamsData[teamId].score;
+        }
+
+        function renderHostTrack() {
+            const container = document.getElementById('host-track-container');
+            container.innerHTML = `
+                <div class="absolute right-12 top-0 bottom-0 w-6 bg-repeat-y opacity-40 z-0" 
+                     style="background-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgdmlld0JveD0iMCAwIDIwIDIwIiBmaWxsPSJub25lIj48cmVjdCB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IndoaXRlIi8+PHJlY3QgeD0iMTAiIHk9IjEwIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IndoaXRlIi8+PC9zdmc+');">
+                </div>
+            `;
+            
+            TEAMS_DEFAULT.forEach(t => {
+                const lane = document.createElement('div');
+                lane.className = "relative flex-1 bg-gray-800/30 border-b border-gray-700/50 flex items-center";
+                lane.innerHTML = `
+                    <div class="absolute left-4 z-10 w-32 truncate text-sm font-bold text-gray-400" id="track-name-${t.id}">${t.name}</div>
+                    <div id="host-car-${t.id}" class="car-container absolute left-0 flex items-center" style="left: 100px;">
+                        <div class="relative">
+                            <div class="flame absolute -left-6 top-1/2 -translate-y-1/2 w-8 h-4 bg-orange-500 rounded-full blur-sm"></div>
+                            <div class="text-5xl filter drop-shadow-lg">${t.icon}</div>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(lane);
+            });
+        }
+
+        window.hostStartGame = async () => {
+            await updateDoc(doc(ROOMS_COL, currentRoomId), { status: 'racing' });
+            document.getElementById('host-lobby').classList.add('hidden');
+            document.getElementById('race-view').classList.remove('hidden');
+            
+            TEAMS_DEFAULT.forEach(t => hostTeamsData[t.id].currentDisplayPos = 0);
+            
+            raceTime = 0;
+            raceInterval = setInterval(hostGameLoop, 100); 
+        };
+
+        window.hostResetGame = async () => {
+            clearInterval(raceInterval);
+            await updateDoc(doc(ROOMS_COL, currentRoomId), { status: 'waiting', winner: null });
+            
+            const batch = writeBatch(db);
+            TEAMS_DEFAULT.forEach(t => {
+                batch.update(doc(SCORES_COL, `${currentRoomId}_${t.id}`), { score: 0 });
+                hostTeamsData[t.id].score = 0;
+                hostTeamsData[t.id].currentDisplayPos = 0;
+            });
+            await batch.commit();
+
+            document.getElementById('host-result-screen').classList.add('hidden');
+            document.getElementById('race-view').classList.add('hidden');
+            document.getElementById('host-lobby').classList.remove('hidden');
+        };
+
+        function hostGameLoop() {
+            raceTime += 0.1;
+            document.getElementById('host-timer').innerText = raceTime.toFixed(1);
+
+            const GOAL_SCORE = 500; 
+            let winner = null;
+
+            TEAMS_DEFAULT.forEach(t => {
+                const data = hostTeamsData[t.id];
+                const rawScore = data.score;
+                
+                let pct = (rawScore / GOAL_SCORE) * 90; 
+                let current = data.currentDisplayPos || 0;
+                let diff = pct - current;
+                let step = diff * 0.1; 
+                
+                if(step < 0.05 && diff > 0.1) step = 0.05;
+                
+                data.currentDisplayPos = current + step;
+
+                const carEl = document.getElementById(`host-car-${t.id}`);
+                const nameEl = document.getElementById(`track-name-${t.id}`);
+                
+                if(carEl) {
+                    carEl.style.left = `calc(100px + ${data.currentDisplayPos}%)`;
+                    if(diff > 0.5) carEl.classList.add('speeding');
+                    else carEl.classList.remove('speeding');
+                }
+                if(nameEl) nameEl.innerText = data.name;
+
+                if (pct >= 90 && !winner) {
+                    winner = t;
+                }
+            });
+
+            if (winner) {
+                hostEndGame(winner);
+            }
+        }
+
+        async function hostEndGame(winnerTeam) {
+            clearInterval(raceInterval);
+            await updateDoc(doc(ROOMS_COL, currentRoomId), { 
+                status: 'finished',
+                winner: winnerTeam.id
+            });
+
+            setTimeout(() => {
+                const res = document.getElementById('host-result-screen');
+                res.classList.remove('hidden');
+                document.getElementById('host-winner-icon').innerText = winnerTeam.icon;
+                document.getElementById('host-winner-name').innerText = hostTeamsData[winnerTeam.id].name;
+                document.getElementById('host-winner-name').className = `text-6xl font-bold mb-12 neon-text ${winnerTeam.color}`;
+            }, 500);
+        }
+
+        // ------------------------------------------------------------------
+        // PLAYER LOGIC
+        // ------------------------------------------------------------------
+        let playerClickQueue = 0;
+        let playerFlushInterval = null;
+
+        window.playerJoinRoom = async () => {
+            const input = document.getElementById('room-input');
+            const code = input.value.trim();
+            if(code.length !== 4) return;
+
+            if (!auth.currentUser) {
+                alert("連線不穩定，請重整後再試");
+                return;
+            }
+
+            try {
+                const roomSnap = await getDoc(doc(ROOMS_COL, code));
+                if (!roomSnap.exists()) {
+                    document.getElementById('join-error').classList.remove('hidden');
+                    return;
+                }
+
+                currentRoomId = code;
+                document.getElementById('player-join').classList.add('hidden');
+                document.getElementById('player-team-select').classList.remove('hidden');
+
+                renderPlayerTeams();
+
+                onSnapshot(doc(ROOMS_COL, code), (snap) => {
+                    const data = snap.data();
+                    if(data.status === 'racing') {
+                        document.getElementById('player-team-select').classList.add('hidden');
+                        document.getElementById('player-controller').classList.remove('hidden');
+                        document.getElementById('player-wait-overlay').classList.add('hidden');
+                        startPlayerTransmission();
+                    } else if (data.status === 'finished') {
+                        document.getElementById('player-wait-overlay').classList.remove('hidden');
+                        document.getElementById('player-wait-overlay').innerHTML = `<div class="text-white text-2xl">比賽結束!</div>`;
+                        stopPlayerTransmission();
+                    } else {
+                        document.getElementById('player-wait-overlay').classList.remove('hidden');
+                        if(myTeamId) document.getElementById('player-wait-overlay').innerText = "等待主持人開始...";
+                    }
+                });
+                
+                TEAMS_DEFAULT.forEach(t => {
+                    onSnapshot(doc(SCORES_COL, `${code}_${t.id}`), (snap) => {
+                    if(snap.exists()) {
+                        const data = snap.data();
+                        const label = document.getElementById(`p-team-name-${t.id}`);
+                        if(label) label.innerText = data.name;
+                        if(myTeamId === t.id) {
+                            document.getElementById('my-team-name').innerText = data.name;
+                        }
+                    }
+                    });
+                });
+            } catch (e) {
+                console.error("Player join failed:", e);
+                document.getElementById('join-error').classList.remove('hidden');
+            }
+        };
+
+        function renderPlayerTeams() {
+            const grid = document.getElementById('player-team-grid');
+            grid.innerHTML = '';
+            TEAMS_DEFAULT.forEach(t => {
+                const btn = document.createElement('button');
+                btn.className = `p-4 rounded-xl bg-gray-800 border-2 border-gray-700 flex flex-col items-center gap-2 active:bg-gray-700`;
+                btn.innerHTML = `
+                    <span class="text-4xl">${t.icon}</span>
+                    <span class="font-bold text-white text-sm" id="p-team-name-${t.id}">${t.name}</span>
+                `;
+                btn.onclick = () => {
+                    myTeamId = t.id;
+                    document.getElementById('my-team-name').innerText = t.name;
+                    document.getElementById('my-team-name').className = `font-bold text-xl ${t.color}`;
+                    
+                    document.getElementById('player-team-select').classList.add('hidden');
+                    document.getElementById('player-controller').classList.remove('hidden');
+                    document.getElementById('player-wait-overlay').classList.remove('hidden');
+                };
+                grid.appendChild(btn);
+            });
+        }
+
+        // --- TRANSMISSION LOGIC ---
+        function startPlayerTransmission() {
+            playerClickQueue = 0;
+            const interval = 2000 + Math.random() * 500; 
+            
+            playerFlushInterval = setInterval(async () => {
+                if (playerClickQueue > 0 && currentRoomId && myTeamId) {
+                    const toSend = playerClickQueue;
+                    playerClickQueue = 0; 
+                    
+                    const ref = doc(SCORES_COL, `${currentRoomId}_${myTeamId}`);
+                    try {
+                        await updateDoc(ref, { score: increment(toSend) });
+                    } catch(e) {
+                        console.error("Transmission error", e);
+                        playerClickQueue += toSend; 
+                    }
+                }
+            }, interval);
+        }
+
+        function stopPlayerTransmission() {
+            clearInterval(playerFlushInterval);
+        }
+
+        // --- INPUT HANDLING ---
+        const clickArea = document.getElementById('click-area');
+        
+        function handlePlayerInput(e) {
+            const x = e.touches ? e.touches[0].clientX : e.clientX;
+            const y = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            createRipple(x, y);
+            
+            if(document.getElementById('player-wait-overlay').classList.contains('hidden')) {
+                playerClickQueue++;
+            }
+        }
+        
+        clickArea.addEventListener('touchstart', (e) => { e.preventDefault(); handlePlayerInput(e); });
+        clickArea.addEventListener('mousedown', handlePlayerInput);
+
+        function createRipple(x, y) {
+            const circle = document.createElement('div');
+            circle.style.left = `${x}px`;
+            circle.style.top = `${y}px`;
+            circle.className = "absolute w-4 h-4 bg-white rounded-full opacity-50 animate-[ping_0.5s_ease-out_forwards] pointer-events-none transform -translate-x-1/2 -translate-y-1/2";
+            clickArea.appendChild(circle);
+            setTimeout(() => circle.remove(), 500);
+        }
+
+    </script>
+</body>
+</html>
